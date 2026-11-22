@@ -1,6 +1,8 @@
 {% extends "base.html" %}
 {% block title %}户 {{ household.household_no }} · 果园设备调查{% endblock %}
 {% block content %}
+{% set source_qid = definition[0].id %}
+{% set cost_qid = definition[-1].id %}
 <section class="card">
   <div class="row">
     <div>
@@ -11,16 +13,154 @@
           <span class="chip">{{ step.qid }}</span>{% if not loop.last %} → {% endif %}
         {% endfor %}
       </p>
+      {% if multi %}
+        <p class="muted">已选来源：
+          {% if multi.selected %}
+            {% for option in multi.selected %}<span class="chip">{{ option }}</span>{% if not loop.last %} {% endif %}{% endfor %}
+          {% else %}
+            <span class="badge missing">未选来源</span>
+          {% endif %}
+        </p>
+      {% endif %}
     </div>
   </div>
 </section>
 
 <section class="card">
   <h2>逐题改答</h2>
-  <p class="muted">改动前面的单选题后提交，路径会按跳题规则重新推演；新路径上没有填过的题会显示为空，
-    原有路径上保存的答案不会丢失，切回该路径时会恢复。</p>
+  {% if multi %}
+    <p class="muted">来源题可多选。每个选中的来源各有一段题目，段内按原跳题规则推演，
+      某段遇到空答只停在该段；其他已选来源的答案照常取用。所有已选来源都答齐后才显示年费用，
+      年费用按来源组合分别保存（选项顺序不影响组合）。</p>
+  {% else %}
+    <p class="muted">改动前面的单选题后提交，路径会按跳题规则重新推演；新路径上没有填过的题会显示为空，
+      原有路径上保存的答案不会丢失，切回该路径时会恢复。</p>
+  {% endif %}
   <form id="edit-form" method="post"
         action="{{ url_for('save_household', batch_id=batch.id, household_id=household.id) }}">
+
+  {% if multi %}
+    {% set ns = namespace(index=0) %}
+    <ol class="questions">
+      {% set ns.index = ns.index + 1 %}
+      <li class="question source {{ 'unanswered' if not multi.source.answered else '' }}">
+        <div class="qhead">
+          <span class="qid">{{ multi.source.qid }}</span>
+          <span class="qtitle">{{ multi.source.title }}</span>
+          <span class="jumpnote">多选 · 每个选项一段</span>
+        </div>
+        <div class="prefix muted">路径：起题</div>
+        <input type="hidden" name="k_qid_{{ ns.index }}" value="{{ multi.source.qid }}">
+        <input type="hidden" name="k_prefix_{{ ns.index }}" value="[]">
+        <input type="hidden" name="k_multi_{{ ns.index }}" value="1">
+        <div class="options">
+          {% for option in multi.source.options %}
+            <label class="option">
+              <input type="checkbox" name="v_{{ ns.index }}"
+                     value="{{ option }}" data-value="{{ option }}"
+                     {% if option in multi.source.selected %}checked{% endif %}>
+              {{ option }}
+              {% if definition[0].jumps.get(option) %}
+                <span class="muted">（{{ definition[0].jumps.get(option) }} 起）</span>
+              {% endif %}
+            </label>
+          {% endfor %}
+        </div>
+        <p class="muted small">勾选即代表本户使用该来源；全不勾表示来源漏答。</p>
+      </li>
+
+      {# 2. One block per source option; unchecked segments stay dormant. #}
+      {% for block in multi.blocks %}
+        {% set option = block.option %}
+        {% set selected = block.selected %}
+        <li class="question segment {{ 'unanswered' if selected and not block.complete else '' }}
+                              {{ '' if selected else 'segment-off' }}">
+          <div class="qhead">
+            <span class="qid">{{ option }}</span>
+            <span class="qtitle">来源「{{ option }}」对应的题目段</span>
+            {% if selected %}
+              <span class="jumpnote">{{ block.start }} 起</span>
+            {% else %}
+              <span class="jumpnote">未勾选，暂不参与</span>
+            {% endif %}
+          </div>
+          {% if not selected %}
+            <p class="muted small">勾选上面的来源后，本段题目才会显示并参与路径。</p>
+          {% elif not block.steps %}
+            <p class="warn">该来源没有可推演的题目段。</p>
+          {% else %}
+            {% for step in block.steps %}
+              {% set ns.index = ns.index + 1 %}
+              <div class="subq {{ 'subq-unanswered' if not step.answered else '' }}">
+                <div class="qhead">
+                  <span class="qid">{{ step.qid }}</span>
+                  <span class="qtitle">{{ step.title }}</span>
+                  {% if step.jump_origin %}<span class="jumpnote">跳至 {{ step.jump_target }}</span>{% endif %}
+                </div>
+                <div class="prefix muted">路径：{{ step.prefix|join(" → ") }}</div>
+                <input type="hidden" name="k_qid_{{ ns.index }}" value="{{ step.qid }}">
+                <input type="hidden" name="k_prefix_{{ ns.index }}"
+                       value="{{ step.prefix|tojson|forceescape }}">
+                {% if step.type == "single" %}
+                  <div class="options">
+                    {% for choice in step.options %}
+                      <label class="option">
+                        <input type="radio" name="v_{{ ns.index }}"
+                               value="{{ choice }}" data-value="{{ choice }}"
+                               {% if step.value == choice %}checked{% endif %}>
+                        {{ choice }}
+                      </label>
+                    {% endfor %}
+                    {% if step.invalid and step.value %}
+                      <label class="option">
+                        <input type="radio" name="v_{{ ns.index }}"
+                               value="{{ step.value }}" data-value="{{ step.value }}" checked>
+                        {{ step.value }}（原值）
+                      </label>
+                    {% endif %}
+                    <label class="option clear">
+                      <input type="radio" name="v_{{ ns.index }}" value=""
+                             data-value="" {% if not step.value %}checked{% endif %}>
+                      未答
+                    </label>
+                  </div>
+                {% else %}
+                  <input type="text" name="v_{{ ns.index }}" value="{{ step.value }}"
+                         data-value="{{ step.value }}" class="text-answer" placeholder="未答">
+                {% endif %}
+                {% if step.invalid %}
+                  <div class="warn">现有答案「{{ step.value }}」不在选项中，未参与跳题，请重新选择。</div>
+                {% endif %}
+              </div>
+            {% endfor %}
+          {% endif %}
+        </li>
+      {% endfor %}
+
+      {# 3. Shared annual cost, shown only when every selected segment is complete. #}
+      <li class="question cost {{ '' if multi.cost_shown and multi.cost and multi.cost.answered else 'unanswered' }}
+                            {{ '' if multi.cost_shown else 'segment-off' }}">
+        <div class="qhead">
+          <span class="qid">{{ cost_qid }}</span>
+          <span class="qtitle">{{ definition[-1].title }}</span>
+          <span class="jumpnote">按来源组合保存</span>
+        </div>
+        {% if multi.cost_shown %}
+          <div class="prefix muted">组合：{{ multi.canonical|join(" + ") }}</div>
+          {% set ns.index = ns.index + 1 %}
+          <input type="hidden" name="k_qid_{{ ns.index }}" value="{{ multi.cost.qid }}">
+          <input type="hidden" name="k_prefix_{{ ns.index }}"
+                 value="{{ multi.cost.prefix|tojson|forceescape }}">
+          <input type="text" name="v_{{ ns.index }}" value="{{ multi.cost.value }}"
+                 data-value="{{ multi.cost.value }}" class="text-answer"
+                 placeholder="年费用">
+          <p class="muted small">切回该来源组合时会恢复这里上次保存的金额。</p>
+        {% else %}
+          <p class="muted small">先勾选来源并把每个已选来源的题目段答齐，才会显示年费用。</p>
+        {% endif %}
+      </li>
+    </ol>
+  {% else %}
     <ol class="questions">
       {% for step in steps %}
         {% set index = loop.index %}
@@ -74,6 +214,7 @@
         </li>
       {% endfor %}
     </ol>
+  {% endif %}
 
     {% if missing %}
       <div class="flash warning">首个漏答题：<strong>{{ missing.qid }} {{ missing.title }}</strong></div>
@@ -84,7 +225,9 @@
     <button type="submit">保存</button>
     <a class="button secondary" href="{{ url_for('export_csv', batch_id=batch.id) }}">下载分析用 CSV</a>
   </form>
-  <p class="muted">提示：切换前面的单选题后，请先保存再用新路径继续填写；未保存的输入不会跟随路径移动。</p>
+  {% if not multi %}
+    <p class="muted">提示：切换前面的单选题后，请先保存再用新路径继续填写；未保存的输入不会跟随路径移动。</p>
+  {% endif %}
 </section>
 
 {% if others %}
@@ -97,7 +240,13 @@
       {% for item in others %}
         <tr>
           <td>{{ item.qid }} {{ item.title }}</td>
-          <td class="route">{{ item.prefix|join(" → ") or "起题" }}</td>
+          <td class="route">
+            {% if item.prefix and item.prefix[0] == '$combo' %}
+              来源组合：{{ item.prefix[1]|replace('|', ' + ') }}
+            {% else %}
+              {{ item.prefix|join(" → ") or "起题" }}
+            {% endif %}
+          </td>
           <td>{{ item.value }}</td>
         </tr>
       {% endfor %}

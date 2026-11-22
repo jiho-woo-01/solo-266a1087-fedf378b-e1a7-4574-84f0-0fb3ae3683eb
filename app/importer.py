@@ -193,7 +193,34 @@ def parse(raw_csv, raw_json, household_column=None):
             raise ImportError_(str(error))
         warnings.extend(build_warnings)
 
+    if engine.is_multi_source(definition):
+        _reject_unknown_source_options(definition, parsed_rows)
+
     return definition, warnings, parsed_rows, household_position, headers
+
+
+def _reject_unknown_source_options(definition, rows):
+    """A source cell with an option the questionnaire does not know is fatal.
+
+    The whole batch is refused: keeping the row would silently drop a segment
+    the respondent actually selected.
+    """
+    source_qid = definition[0]["id"]
+    known = set(engine.multi_options(definition))
+    problems = []
+    for row in rows:
+        cell = row["answers"].get(source_qid, "")
+        unknown = [option for option in engine.split_multi(cell)
+                   if option not in known]
+        if unknown:
+            problems.append("第 %d 行（户号 %s）的来源含未知选项：%s" % (
+                row["row_number"] + 1, row["household_no"],
+                "、".join(unknown)))
+    if problems:
+        shown = "；".join(problems[:5])
+        if len(problems) > 5:
+            shown += "；等共 %d 行" % len(problems)
+        raise ImportError_("CSV 来源列有未知选项，整批未导入：%s" % shown)
 
 
 def to_import_answers(definition, rows):

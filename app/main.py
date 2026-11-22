@@ -123,20 +123,27 @@ def batch(batch_id):
     households = storage.list_households(connection, batch_id)
 
     summaries = []
+    multi = engine.is_multi_source(definition)
     for household in households:
         stored = storage.load_answers(connection, household["id"])
         steps = engine.walk_stored(definition, stored)
         missing = engine.first_missing(steps)
+        combo = None
+        if multi:
+            combo = engine.join_multi(engine.canonical_combo(
+                definition, engine.split_multi(
+                    stored.get(((), definition[0]["id"]), ""))))
         summaries.append({
             "id": household["id"],
             "household_no": household["household_no"],
             "route": engine.route(steps),
+            "combo": combo,
             "missing": missing["qid"] if missing else None,
             "answered": sum(1 for step in steps if step["answered"]),
         })
     connection.close()
     return render_template("batch.html", batch=info, households=summaries,
-                           question_count=len(definition))
+                           question_count=len(definition), multi=multi)
 
 
 @app.get("/batch/<int:batch_id>/household/<int:household_id>")
@@ -190,7 +197,11 @@ def save_household(batch_id, household_id):
 
 
 def collect_submitted(form):
-    """Turn the edit form into ``[(qid, prefix, value)]`` in page order."""
+    """Turn the edit form into ``[(qid, prefix, value)]`` in page order.
+
+    A multi-select source question submits several checked values; they are
+    joined with ``|`` so the engine can canonicalise the combination.
+    """
     entries = []
     index = 1
     while ("k_qid_%d" % index) in form:
@@ -201,7 +212,12 @@ def collect_submitted(form):
             prefix = tuple(str(item) for item in parsed)
         except (TypeError, ValueError):
             prefix = ()
-        entries.append((qid, prefix, form.get("v_%d" % index, "")))
+        if ("k_multi_%d" % index) in form:
+            value = engine.MULTI_SEPARATOR.join(
+                item for item in form.getlist("v_%d" % index) if item)
+        else:
+            value = form.get("v_%d" % index, "")
+        entries.append((qid, prefix, value))
         index += 1
     return entries
 
@@ -209,11 +225,15 @@ def collect_submitted(form):
 def _render_household(info, record, stored):
     definition = info["definition"]
     steps = engine.walk_stored(definition, stored)
+    multi = engine.multi_walk_stored(definition, stored) \
+        if engine.is_multi_source(definition) else None
     return render_template(
         "household.html",
         batch=info,
         household=record,
         steps=steps,
+        multi=multi,
+        definition=definition,
         missing=engine.first_missing(steps),
         others=engine.other_path_answers(definition, stored, steps),
     )
@@ -228,6 +248,10 @@ def export_csv(batch_id):
 
     qids = [question["id"] for question in definition]
     titles = {question["id"]: question["title"] for question in definition}
+    cost_qid = definition[-1]["id"]
+    if engine.is_multi_source(definition) and \
+            not any(mark in titles.get(cost_qid, "") for mark in ("年费用", "费用")):
+        titles[cost_qid] = "%s（年费用）" % titles.get(cost_qid, cost_qid)
 
     output = io.StringIO()
     writer = csv.writer(output)
@@ -239,8 +263,18 @@ def export_csv(batch_id):
     for household in households:
         stored = storage.load_answers(connection, household["id"])
         steps = engine.walk_stored(definition, stored)
-        values = {step["qid"]: step["value"] for step in steps
-                  if step["answered"]}
+        # Only effective answers on the current walk are exported.  The source
+        # cell keeps the selected options joined by "|" in the canonical order.
+        values = {}
+        for step in steps:
+            if not step["answered"]:
+                continue
+            if step["qid"] == definition[0]["id"] and \
+                    engine.is_multi_source(definition):
+                values[step["qid"]] = engine.join_multi(
+                    engine.canonical_combo(definition, step["selected"]))
+            else:
+                values[step["qid"]] = step["value"]
         missing = engine.first_missing(steps)
         row = [household["household_no"], " → ".join(engine.route(steps)),
                len(values)]

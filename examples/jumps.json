@@ -10,7 +10,7 @@
     "Q7": "年费用合计（元）"
   },
   "types": {
-    "Q1": "single",
+    "Q1": "multi",
     "Q2": "single",
     "Q3": "number",
     "Q4": "single",

@@ -18,13 +18,24 @@
   <table>
     <thead>
       <tr>
-        <th>户号</th><th>当前路径</th><th>已答</th><th>首个漏答题</th><th></th>
+        <th>户号</th>
+        {% if multi %}<th>来源</th>{% endif %}
+        <th>当前路径</th><th>已答</th><th>首个漏答题</th><th></th>
       </tr>
     </thead>
     <tbody>
       {% for item in households %}
         <tr>
           <td class="strong">{{ item.household_no }}</td>
+          {% if multi %}
+            <td>
+              {% if item.combo %}
+                {% for option in item.combo.split("|") %}<span class="chip">{{ option }}</span> {% endfor %}
+              {% else %}
+                <span class="badge missing">漏答</span>
+              {% endif %}
+            </td>
+          {% endif %}
           <td class="route">{{ item.route|join(" → ") }}</td>
           <td>{{ item.answered }}</td>
           <td>

@@ -34,13 +34,21 @@ def main():
 
     print("\n各户当前路径：")
     answers = importer.to_import_answers(definition, rows)
+    multi = engine.is_multi_source(definition)
     for row in rows:
         stored = answers[row["household_no"]]
         steps = engine.walk_stored(definition, stored)
         missing = engine.first_missing(steps)
-        print("  %-5s %-32s 首个漏答: %s" % (
+        line = "  %-5s %-32s 首个漏答: %s" % (
             row["household_no"], " → ".join(engine.route(steps)),
-            missing["qid"] if missing else "无"))
+            missing["qid"] if missing else "无")
+        if multi:
+            result = engine.multi_walk_stored(definition, stored)
+            source = result["source"]
+            combo = engine.join_multi(result["canonical"]) or "（未选来源）"
+            cost = result["cost"]["value"] if result["cost"] else "—"
+            line += "  来源: %-8s 年费用: %s" % (combo, cost)
+        print(line)
 
     print("\n示例 JSON：")
     print(json.dumps(
